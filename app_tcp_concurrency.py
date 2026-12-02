@@ -9,6 +9,7 @@ import argparse
 
 # FUNCIONES:
 
+
 def evaluate_status(trama):
     temp_motor = trama.get("temp_motor", 0.0)
     battery = trama.get("battery", 100.0)
@@ -19,6 +20,7 @@ def evaluate_status(trama):
         return "ALARM_LOW_BATTERY"
     else:
         return "NORMAL"
+
 
 class MultithreadedTCPApp:
     def __init__(self, port=5000, num_iter=360, process_delay=0.0):
@@ -70,9 +72,11 @@ class MultithreadedTCPApp:
                             "status": "NACK",
                             "reason": "INVALID_JSON"
                         }
-                        print(f"[Hilo {threading.current_thread().name}] Trama JSON inválida recibida")
+                        print(
+                            f"[Hilo {threading.current_thread().name}] Trama JSON inválida recibida")
 
-                    payload_respuesta = (json.dumps(respuesta) + "\n").encode("utf-8")
+                    payload_respuesta = (json.dumps(
+                        respuesta) + "\n").encode("utf-8")
                     # ESTO NO SE QUÉ ES !!!!!!!!!!!!!
                     conn.sendall(payload_respuesta)
 
@@ -83,5 +87,5 @@ class MultithreadedTCPApp:
             print(f"[SERVIDOR TCP] Cerrando conexión con {addr}")
             conn.close()
 
+
 def run_application(self):
-    
