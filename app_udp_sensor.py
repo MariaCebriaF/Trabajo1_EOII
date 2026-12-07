@@ -60,10 +60,9 @@ def run_udp_sensor(port=3000, iterations=360, scada_port=0, period=0.5):
 
             # Simulación de la temperatura (varía con el ruido):
             noise = random.uniform(-0.5, 0.5)
-            if status == "MOVING":  # se calienta más si está en movimiento
-                temp_motor = max(20.0, round(temp_motor + noise + 0.1, 1))
-            else:
-                temp_motor = max(20.0, round(temp_motor + noise - 0.1, 1))
+            # La temperatura tiende a 35 °C (moviendo) o a 28 °C (parado/cargando)
+            objetivo = 35.0 if status == "MOVING" else 28.0
+            temp_motor = round(temp_motor + (objetivo - temp_motor) * 0.1 + noise, 1)
 
             # Simulación para probar la alarma de temperatura alta:
             if random.random() < 0.05:
@@ -74,9 +73,9 @@ def run_udp_sensor(port=3000, iterations=360, scada_port=0, period=0.5):
                 "robot_id": robot_id,
                 "seq": seq,
                 "timestamp": timestamp,
-                "pos_x": pos_x,
-                "pos_y": pos_y,
-                "battery": battery,
+                "pos_x": round(pos_x, 2),
+                "pos_y": round(pos_y, 2),
+                "battery": round(battery, 2),
                 "temp_motor": temp_motor,
                 "status": status
             }

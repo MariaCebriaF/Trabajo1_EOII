@@ -1,10 +1,8 @@
 import argparse
 import json
 import socket
-import sys
-import time
-import paho.mqtt.client as mqtt
 from asyncua.sync import Client
+from app_mqtt_pubsub import crear_cliente_mqtt
 
 
 class DataGatewayBridge:
@@ -18,9 +16,9 @@ class DataGatewayBridge:
         self,
         udp_port=3000,
         tcp_port=5000,
+        num_iter=360,
         mqtt_port=1883,
         opcua_port=4840,
-        num_iter=360,
     ):
         self.udp_port = udp_port
         self.tcp_port = tcp_port
@@ -30,6 +28,7 @@ class DataGatewayBridge:
 
         # Clientes de protocolo
         self.tcp_sock = None
+        self.tcp_lector = None  # lector de líneas (ACK) creado una sola vez
         self.mqtt_client = None
         self.opcua_client = None
         self.opcua_nodes = {}
@@ -42,19 +41,25 @@ class DataGatewayBridge:
         try:
             self.tcp_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             self.tcp_sock.connect(("127.0.0.1", self.tcp_port))
-            print(f"  -> Conectado por TCP al Servidor de Control en puerto {self.tcp_port}")
+            # Lector de líneas persistente: se crea una vez y se reutiliza
+            self.tcp_lector = self.tcp_sock.makefile("r", encoding="utf-8")
+            print(
+                f"  -> Conectado por TCP al Servidor de Control en puerto {self.tcp_port}")
         except Exception as e:
-            print(f"  [!] ADVERTENCIA: No se pudo conectar al Servidor TCP ({e}). Se usará 'SIN_EVALUAR'.")
+            print(
+                f"  [!] ADVERTENCIA: No se pudo conectar al Servidor TCP ({e}). Se usará 'SIN_EVALUAR'.")
             self.tcp_sock = None
 
         # 2. Conexión persistente al Bróker MQTT
         try:
-            self.mqtt_client = mqtt.Client()
+            self.mqtt_client = crear_cliente_mqtt()
             self.mqtt_client.connect("127.0.0.1", self.mqtt_port, 60)
             self.mqtt_client.loop_start()  # Loop en segundo plano para MQTT
-            print(f"  -> Conectado al Bróker MQTT Mosquitto en puerto {self.mqtt_port}")
+            print(
+                f"  -> Conectado al Bróker MQTT Mosquitto en puerto {self.mqtt_port}")
         except Exception as e:
-            print(f"  [!] ADVERTENCIA: No se pudo conectar al Bróker MQTT ({e}).")
+            print(
+                f"  [!] ADVERTENCIA: No se pudo conectar al Bróker MQTT ({e}).")
             self.mqtt_client = None
 
         # 3. Conexión persistente al Servidor OPC UA
@@ -68,7 +73,7 @@ class DataGatewayBridge:
             idx = self.opcua_client.get_namespace_index(uri)
 
             # Localizar los nodos de Robot1 para escrituras rápidas
-            objects = self.opcua_client.get_objects_node()
+            objects = self.opcua_client.nodes.objects
             robot1 = objects.get_child([f"{idx}:Robot1"])
 
             self.opcua_nodes = {
@@ -78,10 +83,12 @@ class DataGatewayBridge:
                 "temp_motor": robot1.get_child([f"{idx}:TempMotor"]),
                 "estado": robot1.get_child([f"{idx}:Estado"]),
             }
-            print(f"  -> Conectado al Servidor OPC UA en puerto {self.opcua_port}")
+            print(
+                f"  -> Conectado al Servidor OPC UA en puerto {self.opcua_port}")
 
         except Exception as e:
-            print(f"  [!] ADVERTENCIA: No se pudo conectar al Servidor OPC UA ({e}).")
+            print(
+                f"  [!] ADVERTENCIA: No se pudo conectar al Servidor OPC UA ({e}).")
             self.opcua_client = None
 
     def ask_tcp_server(self, trama_raw_bytes):
@@ -94,9 +101,8 @@ class DataGatewayBridge:
             trama_str = trama_raw_bytes.decode("utf-8").strip() + "\n"
             self.tcp_sock.sendall(trama_str.encode("utf-8"))
 
-            # Leer la línea de respuesta ACK con makefile
-            lector = self.tcp_sock.makefile("r", encoding="utf-8")
-            linea_ack = lector.readline()
+            # Leer la línea de respuesta ACK con el lector persistente
+            linea_ack = self.tcp_lector.readline()
 
             if not linea_ack:
                 return "SIN_EVALUAR"
@@ -130,10 +136,14 @@ class DataGatewayBridge:
             return
 
         try:
-            self.opcua_nodes["pos_x"].write_value(float(trama_dict.get("pos_x", 0.0)))
-            self.opcua_nodes["pos_y"].write_value(float(trama_dict.get("pos_y", 0.0)))
-            self.opcua_nodes["battery"].write_value(float(trama_dict.get("battery", 100.0)))
-            self.opcua_nodes["temp_motor"].write_value(float(trama_dict.get("temp_motor", 0.0)))
+            self.opcua_nodes["pos_x"].write_value(
+                float(trama_dict.get("pos_x", 0.0)))
+            self.opcua_nodes["pos_y"].write_value(
+                float(trama_dict.get("pos_y", 0.0)))
+            self.opcua_nodes["battery"].write_value(
+                float(trama_dict.get("battery", 100.0)))
+            self.opcua_nodes["temp_motor"].write_value(
+                float(trama_dict.get("temp_motor", 0.0)))
             self.opcua_nodes["estado"].write_value(str(server_status))
         except Exception as e:
             print(f"[GATEWAY] Fallo al escribir en OPC UA: {e}")
@@ -146,7 +156,8 @@ class DataGatewayBridge:
 
         self.init_connections()
 
-        print(f"\n[GATEWAY BRIDGE] Escuchando datagramas UDP en puerto {self.udp_port}...")
+        print(
+            f"\n[GATEWAY BRIDGE] Escuchando datagramas UDP en puerto {self.udp_port}...")
         count = 0
 
         try:
@@ -189,6 +200,8 @@ class DataGatewayBridge:
             udp_sock.close()
 
             # Cerrar clientes de red ordenadamente
+            if self.tcp_lector:
+                self.tcp_lector.close()
             if self.tcp_sock:
                 self.tcp_sock.close()
             if self.mqtt_client:
@@ -201,12 +214,18 @@ class DataGatewayBridge:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Pasarela de integración Gateway Bridge (EOII)")
-    parser.add_argument("--udp-port", type=int, default=3000, help="Puerto UDP de escucha de telemetría")
-    parser.add_argument("--tcp-port", type=int, default=5000, help="Puerto TCP del Servidor de Control")
-    parser.add_argument("--mqtt-port", type=int, default=1883, help="Puerto del Bróker Mosquitto")
-    parser.add_argument("--opcua-port", type=int, default=4840, help="Puerto del Servidor OPC UA")
-    parser.add_argument("--num-iter", type=int, default=360, help="Número de tramas a procesar (0 = sin fin)")
+    parser = argparse.ArgumentParser(
+        description="Pasarela de integración Gateway Bridge (EOII)")
+    parser.add_argument("--udp-port", type=int, default=3000,
+                        help="Puerto UDP de escucha de telemetría")
+    parser.add_argument("--tcp-port", type=int, default=5000,
+                        help="Puerto TCP del Servidor de Control")
+    parser.add_argument("--mqtt-port", type=int, default=1883,
+                        help="Puerto del Bróker Mosquitto")
+    parser.add_argument("--opcua-port", type=int, default=4840,
+                        help="Puerto del Servidor OPC UA")
+    parser.add_argument("--num-iter", type=int, default=360,
+                        help="Número de tramas a procesar (0 = sin fin)")
 
     args = parser.parse_args()
 
