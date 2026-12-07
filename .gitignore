@@ -1,0 +1,6 @@
+# Ficheros generados por Python
+__pycache__/
+*.pyc
+
+# Ficheros del sistema (macOS)
+.DS_Store
