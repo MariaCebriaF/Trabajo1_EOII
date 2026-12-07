@@ -23,6 +23,10 @@ def evaluate_status(trama):
         return "NORMAL"
 
 
+def send_json(conn, mensaje):
+    conn.sendall((json.dumps(mensaje) + "\n").encode("utf-8"))
+
+
 class MultithreadedTCPApp:
     def __init__(self, port=5000, num_iter=360, process_delay=0.0):
         self.port = port
@@ -76,10 +80,8 @@ class MultithreadedTCPApp:
                         print(
                             f"[Hilo {threading.current_thread().name}] Trama JSON inválida recibida")
 
-                    payload_respuesta = (json.dumps(
-                        respuesta) + "\n").encode("utf-8")
-                    # ESTO NO SE QUÉ ES !!!!!!!!!!!!!
-                    conn.sendall(payload_respuesta)
+                    # Enviamos el ACK/NACK por el socket de este cliente
+                    send_json(conn, respuesta)
 
                     count += 1
         except Exception as e:
@@ -88,40 +90,41 @@ class MultithreadedTCPApp:
             print(f"[SERVIDOR TCP] Cerrando conexión con {addr}")
             conn.close()
 
+    def run_application(self):
+        servidor = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 
-def run_application(self):
-    servidor = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    
         # Permite reutilizar el puerto rápidamente si cerramos el programa
-        #servidor.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    
-    try:
-        servidor.bind((direccion_ip, self.port))
-        servidor.listen(1)
-        print(f"[SERVIDOR TCP] Escuchando en {direccion_ip} con puerto {self.port}...")
+        servidor.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 
-        while True:
-            conexion, direccion = servidor.accept()
-            print(f"[SERVIDOR TCP] Conexión establecida desde {direccion}")
+        try:
+            servidor.bind((direccion_ip, self.port))
+            servidor.listen(5)
+            print(
+                f"[SERVIDOR TCP] Escuchando en {direccion_ip} con puerto {self.port}...")
 
-            hilo_cliente = threading.Thread(
-                target=self.client_handler_thread,
-                args=(conexion, direccion)
-            )
-            hilo_cliente.start()
+            while True:
+                conexion, direccion = servidor.accept()
+                print(f"[SERVIDOR TCP] Conexión establecida desde {direccion}")
 
-    except KeyboardInterrupt:
-        print("[SERVIDOR TCP] Interrupción por teclado. Cerrando servidor...")
-    finally:
-        servidor.close()
-        print("[SERVIDOR TCP] Servidor cerrado.")
+                hilo_cliente = threading.Thread(
+                    target=self.client_handler_thread,
+                    args=(conexion, direccion)
+                )
+                hilo_cliente.start()
+
+        except KeyboardInterrupt:
+            print("[SERVIDOR TCP] Interrupción por teclado. Cerrando servidor...")
+        finally:
+            servidor.close()
+            print("[SERVIDOR TCP] Servidor cerrado.")
+
 
 def run_self_test(port, clients_count, process_delay):
     def cliente_prueba(client_id):
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         sock.connect((direccion_ip, port))
 
-        with sock.makefile("w", encoding="utf-8") as lector:
+        with sock.makefile("r", encoding="utf-8") as lector:
             trama_test = {
                 "robot_id": f"TEST_Robot_{client_id}",
                 "seq": 1,
@@ -132,14 +135,15 @@ def run_self_test(port, clients_count, process_delay):
             sock.sendall((json.dumps(trama_test) + "\n").encode("utf-8"))
 
             respuesta = lector.readline()
-            print(f"[Cliente de Prueba {client_id}] Reecibió: {respuesta.strip()}")
+            print(
+                f"[Cliente de Prueba {client_id}] Reecibió: {respuesta.strip()}")
 
         sock.close()
 
     print(f"\n--- Ejecutando Self-Test con {clients_count} cliente(s) ---")
     hilos = []
     for i in range(clients_count):
-        h = threading.Thread(target=cliente_simulado, args=(i + 1,))
+        h = threading.Thread(target=cliente_prueba, args=(i + 1,))
         hilos.append(h)
         h.start()
 
@@ -149,20 +153,28 @@ def run_self_test(port, clients_count, process_delay):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Servidor TCP concurrente de control (EOII)")
-    parser.add_argument("--port", type=int, default=5000, help="Puerto TCP de escucha")
-    parser.add_argument("--num-iter", type=int, default=360, help="Tramas máximas a atender por cliente (0 = sin fin)")
-    parser.add_argument("--self-test", action="store_true", help="Lanza un cliente de prueba interno")
-    parser.add_argument("--clients", type=int, default=1, help="Número de clientes de prueba concurrente (con --self-test)")
-    parser.add_argument("--process-delay", type=float, default=0.0, help="Segundos de retardo simulado por trama")
+    parser = argparse.ArgumentParser(
+        description="Servidor TCP concurrente de control (EOII)")
+    parser.add_argument("--port", type=int, default=5000,
+                        help="Puerto TCP de escucha")
+    parser.add_argument("--num-iter", type=int, default=360,
+                        help="Tramas máximas a atender por cliente (0 = sin fin)")
+    parser.add_argument("--self-test", action="store_true",
+                        help="Lanza un cliente de prueba interno")
+    parser.add_argument("--clients", type=int, default=1,
+                        help="Número de clientes de prueba concurrente (con --self-test)")
+    parser.add_argument("--process-delay", type=float, default=0.0,
+                        help="Segundos de retardo simulado por trama")
 
     args = parser.parse_args()
 
-    app = MultithreadedTCPApp(port=args.port, num_iter=args.num_iter, process_delay=args.process_delay)
+    app = MultithreadedTCPApp(
+        port=args.port, num_iter=args.num_iter, process_delay=args.process_delay)
 
-    #Si se activa el self-test, se lanza un hilo para el servidor y luego se ejecuta la prueba de clientes
+    # Si se activa el self-test, se lanza un hilo para el servidor y luego se ejecuta la prueba de clientes
     if args.self_test:
-        hilo_servidor = threading.Thread(target=app.run_application, daemon=True)
+        hilo_servidor = threading.Thread(
+            target=app.run_application, daemon=True)
         hilo_servidor.start()
         time.sleep(0.5)  # Breve pausa para dar tiempo a que se abra el socket
 

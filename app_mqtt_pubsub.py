@@ -1,11 +1,21 @@
 import argparse
 import json
 import time
+import threading
 import paho.mqtt.client as mqtt
 
 # Contadores globales
 mensajes_recibidos = 0
 alarmas_recibidas = 0
+mensajes_lista = []  # mensajes recibidos
+
+
+def crear_cliente_mqtt(userdata=None):
+    # paho 2.x exige indicar la versión de callbacks; paho 1.x no la tiene
+    try:
+        return mqtt.Client(mqtt.CallbackAPIVersion.VERSION1, userdata=userdata)
+    except AttributeError:
+        return mqtt.Client(userdata=userdata)
 
 
 def on_connect(client, userdata, flags, rc):
@@ -22,12 +32,13 @@ def on_connect(client, userdata, flags, rc):
 
 def on_message(client, userdata, msg):
     """Callback que procesa cada mensaje recibido del bróker."""
-    global mensajes_recibidos, alarmas_recibidas
+    global mensajes_recibidos, alarmas_recibidas, mensajes_lista
     mensajes_recibidos += 1
 
     try:
         payload_str = msg.payload.decode("utf-8")
         data = json.loads(payload_str)
+        mensajes_lista.append(data)
 
         robot_id = data.get("robot_id", "DESCONOCIDO")
         seq = data.get("seq", 0)
@@ -64,12 +75,13 @@ def on_message(client, userdata, msg):
 
 def run_mqtt_demo(broker="127.0.0.1", port=1883, count=360, topic_base="planta1/celda1/robots"):
     # Función de prueba de ejecución
-    global mensajes_recibidos, alarmas_recibidas
+    global mensajes_recibidos, alarmas_recibidas, mensajes_lista
     mensajes_recibidos = 0
     alarmas_recibidas = 0
+    mensajes_lista = []
 
     userdata = {"topic_base": topic_base}
-    client = mqtt.Client(userdata=userdata)
+    client = crear_cliente_mqtt(userdata)
 
     client.on_connect = on_connect
     client.on_message = on_message
@@ -90,17 +102,21 @@ def run_mqtt_demo(broker="127.0.0.1", port=1883, count=360, topic_base="planta1/
             f"\n[RESUMEN MQTT] Resumen de recepción: {mensajes_recibidos} mensajes recibidos, "
             f"{alarmas_recibidas} alarmas detectadas."
         )
+    return mensajes_lista
 
 
 def run_mqtt_publisher(broker="127.0.0.1", port=1883, count=10, topic_base="planta1/celda1/robots"):
     # Modo publicador simulado para pruebas individuales.
-    client = mqtt.Client()
+    time.sleep(1)  # damos tiempo a que el monitor se suscriba (modo both)
+    client = crear_cliente_mqtt()
     client.connect(broker, port, 60)
+    client.loop_start()  # atiende la red del publicador (envío con qos=1)
 
     topic_pub = f"{topic_base}/telemetria"
     print(f"[MQTT PUB] Publicando {count} tramas en {topic_pub}...")
 
-    for i in range(1, count + 1):
+    i = 1
+    while count == 0 or i <= count:  # count = 0 -> sin fin
         # Generamos una trama sintética con sobretemperatura opcional para probar alarmas
         status_test = "ALARM_HIGH_TEMP" if i % 3 == 0 else "NORMAL"
         temp_test = 42.5 if status_test == "ALARM_HIGH_TEMP" else 35.0
@@ -120,7 +136,9 @@ def run_mqtt_publisher(broker="127.0.0.1", port=1883, count=10, topic_base="plan
         client.publish(topic_pub, json.dumps(trama_test), qos=1)
         print(f"[MQTT PUB] Enviada trama {i}/{count} ({status_test})")
         time.sleep(0.5)
+        i += 1
 
+    client.loop_stop()
     client.disconnect()
 
 
@@ -157,7 +175,11 @@ if __name__ == "__main__":
         run_mqtt_publisher(port=args.port, count=args.num_iter,
                            topic_base=args.topic_base)
     elif args.mode == "both":
-        # Ejecuta primero una publicación de prueba y luego pasa a monitorear
-        run_mqtt_publisher(port=args.port, count=5, topic_base=args.topic_base)
-        run_mqtt_demo(port=args.port, count=args.num_iter,
-                      topic_base=args.topic_base)
+        # El publicador va en su propio hilo; el monitor sigue en el hilo principal
+        hilo_pub = threading.Thread(
+            target=run_mqtt_publisher,
+            args=("127.0.0.1", args.port, 5, args.topic_base),
+        )
+        hilo_pub.start()
+        run_mqtt_demo(port=args.port, count=5, topic_base=args.topic_base)
+        hilo_pub.join()
